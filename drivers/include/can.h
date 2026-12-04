@@ -2,10 +2,17 @@
 
 #include "stm32f446re.h"
 
+
+extern volatile uint8_t g_can_rx_flag;
+extern volatile uint8_t g_can_data[8];
+extern volatile uint8_t g_can_dlc;
+extern volatile uint8_t g_can_lec;
+extern volatile uint8_t g_can_boff;
+
 typedef struct
 {
-    volatile uint32_t FR1; /* Filter Register 1: Mask Mode */
-    volatile uint32_t FR2; /* Filter Register 2: Identifier Mode */
+    volatile uint32_t FR1; /* Filter Bank Register 1: Mask Mode */
+    volatile uint32_t FR2; /* Filter Bank Register 2: Identifier Mode */
 } CAN_Filter_TypeDef;
 
 typedef struct
@@ -52,9 +59,11 @@ typedef struct
     uint32_t RESERVED4;       /* 0x218 */
     volatile uint32_t FA1R;   /* 0x21C */
     uint32_t RESERVED5[8];    /* 0x220 - 0x23F */
-    CAN_Filter_TypeDef Filter[28]; /* 0x240 - 0x31C, F0R1/F0R2 through F27R1/F27R2 */
+    CAN_Filter_TypeDef Filter[28]; /* 0x240 - 0x31C, Filter Bank 0 to 27: F0R1/F0R2 through F27R1/F27R2 */
 } CAN_TypeDef;
 
 #define CAN1 ((CAN_TypeDef*)0x40006400)
 
-void can_init(void);
+void can_init_polling(uint8_t loopback);
+uint8_t can_send(uint16_t std_id, const uint8_t *data, uint8_t dlc);
+

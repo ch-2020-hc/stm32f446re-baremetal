@@ -1,14 +1,14 @@
 #include "stm32f446re.h"
-#include "gpio.h"
+
 #include "can.h"
+#include "tim2_5.h"
 
 
 int main(void)
 {
     
-    rcc_can1_init();
-    gpio_can1_pb8_pb9();
-    can_init();
+    
+    can_init_polling();
 
 
     while (1)

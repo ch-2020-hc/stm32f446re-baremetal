@@ -37,5 +37,5 @@
     void rcc_can1_init(void)
     {
         RCC_APB1ENR |= (1U << 25); // bit 25: CAN1EN, CAN1 clock enable
-        RCC_AHB1ENR |= (1U << 1); // bit 0: GPIOAEN, GPIOA clock enable
+        RCC_AHB1ENR |= (1U << 1); // bit 0: GPIOBEN, GPIOB clock enable
     }
