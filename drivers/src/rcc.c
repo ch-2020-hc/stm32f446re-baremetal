@@ -36,6 +36,12 @@
 
     void rcc_can1_init(void)
     {
-        RCC_APB1ENR |= (1U << 25); // bit 25: CAN1EN, CAN1 clock enable
-        RCC_AHB1ENR |= (1U << 1); // bit 0: GPIOBEN, GPIOB clock enable
+        /* CAN1 is APB1. PB8 and PB9 are CAN1_RX and CAN1_TX. */
+        RCC_APB1ENR |= (1U << 25); /* bit 25: CAN1EN */
+        RCC_AHB1ENR |= (1U << 1);  /* bit 1: GPIOBEN */
+
+        /* Read the enable bits back so the writes finish before GPIO or CAN1 is used. */
+        volatile uint32_t clock_ready = RCC_APB1ENR;
+        clock_ready = RCC_AHB1ENR;
+        (void)clock_ready;
     }

@@ -29,5 +29,6 @@ void gpio_init(void);
 void gpio_tim2_ch1_pa5(void);
 void gpio_spi1_pa5_pa6_pa7(void);
 void gpio_spi1_pb6(void);
+void gpio_can1_pb8_pb9(void);
 
 #endif

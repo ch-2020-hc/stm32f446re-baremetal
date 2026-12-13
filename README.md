@@ -31,7 +31,7 @@ This repository is one shared driver layer, built in the order the later labs de
 
 ## Status
 
-Stage 0, Project 1 through the DMA ramp, and the polling and interrupt halves of Project 2 are in the tree. `apps/01_pwm_led` steps the 1 kHz duty in the TIM2 update interrupt. `apps/02_pwm_dma` writes the same ramp from a RAM table through DMA1 while `main` sits in the loop. `apps/03_spi_sensor` reads an ADXL345 WHO_AM_I register on SPI1 by polling `TXE` and `RXNE`. `apps/04_spi_int` reads the same two bytes from `SPI1_IRQHandler`, and `main` waits on `g_spi_done`. The SPI DMA style, the servo, and CAN are still ahead. Publish in that order and tag `v0.1-exti`, `v0.2-pwm`, `v0.3-dma`, `v0.4-spi`, `v0.5-can`.
+Stage 0, Project 1 through the DMA ramp, the polling and interrupt halves of Project 2, and Project 3 are in the tree. `apps/01_pwm_led` steps the 1 kHz duty in the TIM2 update interrupt. `apps/02_pwm_dma` writes the same ramp from a RAM table through DMA1 while `main` sits in the loop. `apps/03_spi_sensor` reads an ADXL345 WHO_AM_I register on SPI1 by polling `TXE` and `RXNE`. `apps/04_spi_int` reads the same two bytes from `SPI1_IRQHandler`, and `main` waits on `g_spi_done`. `apps/06_can` takes one standard frame and writes that duty to the Project 1 PWM. The SPI DMA style and the servo are still ahead. Publish in that order and tag `v0.1-exti`, `v0.2-pwm`, `v0.3-dma`, `v0.4-spi`, `v0.5-can`.
 
 
 | Step                        | App                  | Extra hardware                          | What it shows                                      |
@@ -43,7 +43,7 @@ Stage 0, Project 1 through the DMA ramp, and the polling and interrupt halves of
 | Project 2, SPI polling      | `apps/03_spi_sensor` | ADXL345, or a stand-in on the same pins | SPI1 master, mode 3, WHO_AM_I. In the tree         |
 | Project 2, SPI interrupt    | `apps/04_spi_int`    | same part                               | `TXE`/`RXNE` handler, `volatile` done flag. In the tree |
 | Project 2, SPI DMA          | same bus             | same part                               | DMA double buffer. Not built                       |
-| Project 3, CAN              | not built            | TJA1050 or SN65HVD230, 120 Ω, USB-CAN adapter | Bit timing, one filter, mailboxes             |
+| Project 3, CAN              | `apps/06_can`        | TJA1050 or SN65HVD230, 120 Ω, USB-CAN adapter | Bit timing, one filter, mailboxes. In the tree |
 
 
 A wrong `PSC` or SPI mode is invisible on the LED. `apps/01_pwm_led` has had the analyzer check: period measured 1.000 kHz, and the update interrupt moves the duty across a 2 s cycle. The DMA image has not. The SPI polling image has: SCK measured 1.000 MHz, mode 3, and the two-byte frame matched the program.
@@ -188,6 +188,51 @@ extern volatile uint8_t g_spi_done;
 void spi_exchange_interrupt(const uint8_t *tx, volatile uint8_t *rx, uint16_t len);
 ```
 
+## Project 3 — `apps/06_can`
+
+Goal: one standard CAN frame sets the duty of the 1 kHz PWM on LD2. `CAN1_RX0_IRQHandler` reads FIFO0 and sets `g_can_rx_flag`. `main` calls `tim2_pwm_set_duty_cycle()`. The CPU does not poll `FMP0`, and the TIM2 update interrupt stays off so it does not step that duty.
+
+This image is the normal-mode node. `can_init_polling(1)` sets `LBKM` for a loopback check with no transceiver. A logic analyzer has not captured this image. The 1 kHz period is the Project 1 measurement; this app uses that same `tim2_pwm_init(0, 15999)`.
+
+
+| Signal         | Pin | Setup                                              |
+| -------------- | --- | -------------------------------------------------- |
+| CAN1_RX        | PB8 | Alternate function 9, pull-up                      |
+| CAN1_TX        | PB9 | Alternate function 9, push-pull                    |
+| LD2 / TIM2_CH1 | PA5 | Alternate function 1, via `gpio_tim2_ch1_pa5()`    |
+
+
+PB8 and PB9 stay free of the PWM pin. The Nucleo has no transceiver. TXD of a TJA1050 or SN65HVD230 goes to PB9, RXD to PB8, and the grounds are common. Each end of CANH/CANL gets 120 Ω. A second node at 500 kbit/s supplies the ACK. One board alone gets an ACK error on every transmit.
+
+`BRP = 0` cannot make 500 kbit/s from 16 MHz: that asks for 32 time quanta, and bxCAN stops at 25. `can_init_polling` programs a prescaler of 2 and 16 quanta. `BTR` is writable only while `INAK` is 1.
+
+```text
+SYSCLK = HSI = 16 MHz
+PCLK1  = 16 MHz
+BRP = 1, TS1 = 12, TS2 = 1
+N   = 1 + 13 + 2 = 16
+baud = 16 MHz / (2 * 16) = 500 kbit/s
+BTR  = 0x001C0001
+```
+
+`LBKM` is `BTR` bit 30. Bit 3 is part of `BRP`.
+
+Filter 0 is a 32-bit mask into FIFO0. `FR1` holds standard ID `0x321` in bits 31:21. `FR2` matches those 11 bits and `IDE`. With `FA1R` at 0 the FIFO stays empty. The frame `main` acts on is DLC 2: byte 0 is the low half of the permille, byte 1 the high half, clamped to 1000. `0xE8 0x03` is duty 500.
+
+`NART` is 1, so a transmit request completes once and `can_send` can read `TXOK0` or `TERR0`. `ABOM` is 1. `CAN1_SCE_IRQHandler` copies `LEC` and `BOFF` into `g_can_lec` and `g_can_boff`, then clears `LEC` and `ERRI`. `ERRIE` has to be set or `LECIE` and `BOFIE` do not request the interrupt.
+
+```c
+void can_init_polling(uint8_t loopback);
+uint8_t can_send(uint16_t std_id, const uint8_t *data, uint8_t dlc);
+void can_send_start(uint16_t std_id, const uint8_t *data, uint8_t dlc);
+uint8_t can_receive_polling(uint16_t *std_id, uint8_t *data, uint8_t *dlc);
+void can_rx_enable(void);
+void can_sce_enable(void);
+void can_recover(void);
+```
+
+The register struct is `drivers/include/can.h`. `drivers/src/can.c` is the only file that writes the bxCAN registers. `rcc_can1_init()` enables CAN1 on APB1 and the GPIOB clock. `CAN1_RX0_IRQHandler` and `CAN1_SCE_IRQHandler` replace the weak names already in the vector table.
+
 ## Build
 
 Tested with:
@@ -198,7 +243,7 @@ Tested with:
 
 Flags are Cortex-M4, Thumb, FPv4-SP-D16, hard float, `-O0 -g3`, and `-nostdlib`. The linker script is `ld/stm32f446re.ld`.
 
-`CMakeLists.txt` builds one image per app through `add_app`. Every image links `startup/startup.s`, `drivers/src/rcc.c`, and `drivers/src/gpio.c`. Stage 0 adds `exti.c` and `apps/00_blink_exti/main.c`. The PWM image adds `tim_pwm.c` and `apps/01_pwm_led/main.c`. The DMA image adds `tim_pwm.c`, `dma.c`, and `apps/02_pwm_dma/main.c`. The SPI polling image adds `spi.c` and `apps/03_spi_sensor/main.c`. The SPI interrupt image adds `spi.c` and `apps/04_spi_int/main.c`. Each new app is another image. The earlier ones stay in the same build.
+`CMakeLists.txt` builds one image per app through `add_app`. Every image links `startup/startup.s`, `drivers/src/rcc.c`, and `drivers/src/gpio.c`. Stage 0 adds `exti.c` and `apps/00_blink_exti/main.c`. The PWM image adds `tim_pwm.c` and `apps/01_pwm_led/main.c`. The DMA image adds `tim_pwm.c`, `dma.c`, and `apps/02_pwm_dma/main.c`. The SPI polling image adds `spi.c` and `apps/03_spi_sensor/main.c`. The SPI interrupt image adds `spi.c` and `apps/04_spi_int/main.c`. The CAN image adds `tim_pwm.c`, `can.c`, and `apps/06_can/main.c`. Each new app is another image. The earlier ones stay in the same build.
 
 ```sh
 cmake -S . -B build -G Ninja
@@ -215,6 +260,7 @@ cmake --build build
 | Project 1, DMA ramp        | `build/02_pwm_dma.elf`    | `build/02_pwm_dma.bin`    |
 | Project 2, SPI polling     | `build/03_spi_sensor.elf` | `build/03_spi_sensor.bin` |
 | Project 2, SPI interrupt   | `build/04_spi_int.elf`    | `build/04_spi_int.bin`    |
+| Project 3, CAN             | `build/06_can.elf`        | `build/06_can.bin`        |
 
 
 
@@ -250,18 +296,18 @@ stm32f446re-baremetal/
   startup/startup.s              # vector table (RM0390 Table 38) and Reset_Handler
   cmsis/                         # CMSIS-Core: NVIC, SCB, core_cm4.h
   drivers/
-    include/   gpio.h  rcc.h  exti.h  syscfg.h  tim2_5.h  dma.h  spi.h
-    src/       gpio.c  rcc.c  exti.c  tim_pwm.c  dma.c  spi.c
+    include/   gpio.h  rcc.h  exti.h  syscfg.h  tim2_5.h  dma.h  spi.h  can.h
+    src/       gpio.c  rcc.c  exti.c  tim_pwm.c  dma.c  spi.c  can.c
   apps/
     00_blink_exti/main.c         # Stage 0
     01_pwm_led/main.c            # Project 1, PWM + update ISR
     02_pwm_dma/main.c            # Project 1, DMA ramp
     03_spi_sensor/main.c         # Project 2, SPI polling
     04_spi_int/main.c            # Project 2, SPI interrupt
-                                 # Project 3, CAN, is not in the tree yet
+    06_can/main.c                # Project 3, CAN frame sets the PWM duty
 ```
 
-Each app is a `main.c` plus the drivers `add_app` links for it. A driver header is the API. A driver source is the registers. The planned header is `can.h`. Host tests for the PWM divider, CAN ID pack/unpack, and `BTR` belong in `tests/` so they run without a board.
+Each app is a `main.c` plus the drivers `add_app` links for it. A driver header is the API. A driver source is the registers. Host tests for the PWM divider, CAN ID pack/unpack, and `BTR` belong in `tests/` so they run without a board.
 
 `Reset_Handler` sets the stack to `_estack` (`0x20020000`), copies `.data` from flash, zeroes `.bss`, then calls `main`. Vector entries are weak aliases of `Default_Handler`. A C function with the same name (`EXTI15_10_IRQHandler`, `TIM2_IRQHandler`, …) replaces that slot at link time. The hardware stacks `R0–R3`, `R12`, `LR`, `PC`, and `xPSR` on entry. The NVIC itself stays in CMSIS-Core (`NVIC_EnableIRQ`).
 
@@ -269,13 +315,13 @@ Each app is a `main.c` plus the drivers `add_app` links for it. A driver header 
 
 The PWM formula and the update interrupt are in `apps/01_pwm_led`, and a logic analyzer matched both: 1.000 kHz, and the duty ramp over 2 s. The SPI polling transfer is in Project 2 above, and its capture matches the 1.000 MHz calculation. The DMA image in `apps/02_pwm_dma` uses the same timer setup and still needs its own capture. The same rule applies to the next labs: calculate first, then show the capture.
 
-`apps/04_spi_int` is that `TXE`/`RXNE` handler: `main` sleeps in `__WFI()` until `g_spi_done` is set. The SPI DMA transfer into a double buffer is still ahead on this same bus. The optional servo is the same timer driver at 50 Hz, with a pulse of about 1–2 ms, on a 5 V supply that shares ground with the Nucleo. CAN follows the transceiver.
+`apps/04_spi_int` is that `TXE`/`RXNE` handler: `main` sleeps in `__WFI()` until `g_spi_done` is set. The SPI DMA transfer into a double buffer is still ahead on this same bus. The optional servo is the same timer driver at 50 Hz, with a pulse of about 1–2 ms, on a 5 V supply that shares ground with the Nucleo.
 
-CAN at 500 kbit/s does not divide cleanly from a raw 16 MHz HSI. That lab moves the clock tree once, writes down `SYSCLK`, `PCLK1`, and the time quanta, then programs `BTR`. Flash wait states stay at 0 while `SYSCLK` is 16 MHz. 180 MHz needs voltage scale 1, over-drive, and 5 wait states in `FLASH_ACR`, and only after the SPI mode is already proven.
+`apps/06_can` is the 500 kbit/s node on the same 16 MHz HSI. `BRP = 1` and 16 time quanta hit that rate. `BRP = 0` does not: 32 quanta would be required, and bxCAN allows 25. Flash wait states stay at 0 while `SYSCLK` is 16 MHz. 180 MHz needs voltage scale 1, over-drive, and 5 wait states in `FLASH_ACR`, and only after the SPI mode is already proven.
 
 ## References
 
 - STM32F446 reference manual, RM0390 (vector table Table 38, GPIO, EXTI, SYSCFG, TIM, DMA, SPI, bxCAN, RCC)
 - CMSIS-Core for `NVIC_EnableIRQ` and the system control registers
-- Register structs in this repo for GPIO, EXTI, SYSCFG, TIM2/TIM5 (`tim2_5.h`), DMA1 (`dma.h`), and SPI1 (`spi.h`). bxCAN follows the same pattern.
+- Register structs in this repo for GPIO, EXTI, SYSCFG, TIM2/TIM5 (`tim2_5.h`), DMA1 (`dma.h`), SPI1 (`spi.h`), and bxCAN (`can.h`).
 

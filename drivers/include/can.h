@@ -66,4 +66,9 @@ typedef struct
 
 void can_init_polling(uint8_t loopback);
 uint8_t can_send(uint16_t std_id, const uint8_t *data, uint8_t dlc);
+void can_send_start(uint16_t std_id, const uint8_t *data, uint8_t dlc);
+uint8_t can_receive_polling(uint16_t *std_id, uint8_t *data, uint8_t *dlc);
+void can_rx_enable(void);
+void can_sce_enable(void);
+void can_recover(void);
 

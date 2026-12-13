@@ -108,8 +108,8 @@ void gpio_can1_pb8_pb9(void)
     /* AFRH[3:0] = 1001: AF9, CAN1_RX. */
     GPIOB->AFRH &= ~(15U << 0);
     GPIOB->AFRH |= (9U << 0);
-    /* OTYPER bit 8 = 0: open-drain. */
-    GPIOB->OTYPER |= (1U << 8);
+    /* OTYPER bit 8 = 0: push-pull. The transceiver drives this input. */
+    GPIOB->OTYPER &= ~(1U << 8);
     /* OSPEEDR[17:16] = 11: very high speed. */
     GPIOB->OSPEEDR |= (3U << 16);
     /* PUPDR[17:16] = 01: pull-up, make Rx recessive when not connected. */
