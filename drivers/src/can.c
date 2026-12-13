@@ -18,9 +18,9 @@ static void can_filter_std(uint16_t std_id)
     CAN1->FM1R &= ~(1U << 0);  /* mask mode: FR1 is ID, FR2 is mask */
     CAN1->FFA1R &= ~(1U << 0); /* Compare success put into FIFO0 */
 
-    /* Bit 31:21: STID in Tx, Bit 2: IDE in Tx*/
-    CAN1->Filter[0].FR1 = ((uint32_t)std_id << 21); /* Mask Mode*/
-    CAN1->Filter[0].FR2 = (0x7FFU << 21) | (1U << 2); /* ID Mode; Compare 11-bit ID and IDE */
+    /* STID is bits 31:21. IDE is bit 2. A 1 in the mask means that bit must match. */
+    CAN1->Filter[0].FR1 = ((uint32_t)std_id << 21); /* ID */
+    CAN1->Filter[0].FR2 = (0x7FFU << 21) | (1U << 2); /* Mask: 11-bit ID and IDE */
 
     CAN1->FA1R |= (1U << 0);  /* FA1R: Filter Activation Register for filter 0 */
     CAN1->FMR &= ~(1U << 0);  /* FINIT: Active Filters Mode */

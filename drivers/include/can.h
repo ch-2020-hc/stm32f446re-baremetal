@@ -11,8 +11,8 @@ extern volatile uint8_t g_can_boff;
 
 typedef struct
 {
-    volatile uint32_t FR1; /* Filter Bank Register 1: Mask Mode */
-    volatile uint32_t FR2; /* Filter Bank Register 2: Identifier Mode */
+    volatile uint32_t FR1; /* Filter bank register 1. In mask mode this is the ID. */
+    volatile uint32_t FR2; /* Filter bank register 2. In mask mode this is the mask. */
 } CAN_Filter_TypeDef;
 
 typedef struct
